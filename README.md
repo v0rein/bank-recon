@@ -40,11 +40,12 @@ flowchart LR
 | `raw_rows` | exactly what the adapter read, as strings | `(file_hash, line)` |
 | `staging` | typed, validated rows for one run | `(run_id, role, line)` |
 | `rejects` | rows that failed a check, with one `reason` each | `(run_id, role, line)` |
-| `matched` | one row per report line: status, fee, date gap, similarity | `run_id` |
+| `matched` | one row per report line: status, fee, date gap, similarity | — (grouped by `run_id`) |
 | `report` | view joining `matched` back to `staging` | — |
 | `runs` | status (`running` / `success` / `failed`), counts, error, parameters | `run_id` |
 
-Each staged or rejected row records its `source_file`, `file_hash`, original line number and `run_id`,
+Each staged or rejected row records its `source_file`, `file_hash`, original line number, `run_id` and the raw
+`loaded_at`,
 so every report line can be traced back to a line in the original file.
 
 ## Run it
@@ -73,11 +74,11 @@ CLI exit codes: `0` every row reconciled, `1` needs attention (unmatched or reje
 
 | Format | Header | Notes |
 |--------|--------|-------|
-| generic | `date,amount,description` | dates `YYYY-MM-DD`, `DD/MM/YYYY`, `DD-MM-YYYY` |
-| bca-style | `Tanggal,Keterangan,Cabang,Jumlah,CR/DB,Saldo` | preamble and `Saldo…`/`Mutasi…` footer skipped |
+| generic | `date,amount,description` | any column order, extra columns ignored; dates `YYYY-MM-DD`, `DD/MM/YYYY`, `DD-MM-YYYY` |
+| bca-style | `Tanggal,Keterangan,Cabang,Jumlah,CR/DB,Saldo` | preamble and `Saldo…`/`Mutasi…` footer skipped; `CR/DB` other than `CR`/`DB` is rejected as `bad_amount` |
 | mandiri-style | `Tanggal,Keterangan,Debit,Kredit,Saldo` | exactly one of Debit/Kredit filled |
 
-The format is detected from the header. The BCA and Mandiri layouts are **synthetic approximations** of those
+The format is detected from the header (case-insensitive, trailing empty cells ignored). The BCA and Mandiri layouts are **synthetic approximations** of those
 banks' exports. I did not have real exports to build them from.
 
 ## Match statuses
@@ -86,7 +87,7 @@ banks' exports. I did not have real exports to build them from.
 |--------|------|
 | `MATCHED` | same amount, same date |
 | `MATCHED_DATE_DIFF` | same amount, dates within `--days` (default 3) |
-| `MATCHED_FEE` | bank credit = ledger credit − fee, 0 < fee ≤ `--fee-max` (default Rp 10.000) |
+| `MATCHED_FEE` | bank credit = ledger credit − fee, 0 < fee ≤ `--fee-max` (default Rp 10.000) and fee < bank credit |
 | `BANK_ONLY` / `LEDGER_ONLY` | no counterpart. These need follow-up (e.g. a journal entry for a bank charge) |
 
 Exact matches are always taken before fee matches.
@@ -111,9 +112,9 @@ valid rows.
 - **Matching is scoped to one run.** A run takes one bank file and one ledger file. Unmatched rows are not carried
   into the next run. This keeps results reproducible: the same two files always give the same report.
 - **Loads are idempotent by content hash.** A file whose SHA-256 is already in `raw_rows` is not inserted again,
-  and the run still stages and matches from the stored rows. Re-running a month adds a `runs` row and nothing else.
-- **Raw rows are stored before validation.** Validation runs on stored data, so you can change a DQ rule and
-  replay old files without the originals.
+  and the run still stages and matches from the stored rows. Re-running a month adds no raw rows; each run gets its
+  own `staging`, `rejects` and `matched` rows keyed by `run_id`.
+- **Raw rows are stored before validation.** Validation and matching run on the stored raw rows, not on the upload.
 - **A failed run leaves no partial data.** All of a run's staging, rejects and matched rows are written in one
   transaction. The `runs` row is written outside it, so the failure and its error message stay recorded.
 - **Matching stays in Python.** The greedy matcher is short, readable and unit-tested. Writing it in SQL would make
@@ -150,11 +151,17 @@ WHERE r.status = 'MATCHED_FEE';
 ## Known limits
 
 - **Greedy matching, not optimal assignment.** Candidates are paired best-first (exact before fee, then closest
-  date, then most similar description). This can miss the globally best pairing when several rows tie.
+  date, then most similar description). This can miss the globally best pairing, e.g. one row taking the only
+  candidate another row had.
 - **No split or merged payments.** One bank row matches one ledger row only. A payment split across two invoices
   shows as unmatched.
 - **No dedupe across files.** If two exports overlap in time, their shared transactions are counted twice.
   Deduplicating on date + amount + description would risk dropping real transactions that happen to be identical.
+- **Fee cap is absolute.** Any credit short by up to `--fee-max` (as long as the fee is below the credit itself)
+  is a fee match, whatever the transfer size. A small credit can still pair with a slightly larger invoice.
+- **Raw rows are frozen per file hash.** They are the adapter's output at first load; an adapter fix does not
+  re-parse a file that is already stored.
+- **No schema migration.** After upgrading, delete `recon.duckdb`; it is recreated on the next run.
 - **Synthetic bank formats.** Real BCA and Mandiri exports will differ in details.
 - **Timestamps are naive UTC.**
 - **An interrupted run stays `running`.** A run killed with Ctrl+C keeps that status in `runs`; it is not marked
