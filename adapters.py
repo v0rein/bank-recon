@@ -21,7 +21,7 @@ def _filled(s):
 
 def parse_export(text):
     """Header = first of the top 20 lines containing exactly one format's columns; extra columns are ignored."""
-    reader = csv.reader(io.StringIO(text.lstrip("﻿")))
+    reader = csv.reader(io.StringIO(text.lstrip("\ufeff")))
     fmt = None
     for row in reader:
         if reader.line_num > 20:

@@ -111,7 +111,8 @@ function card(k, v, s, cls = "") {
 
 function render() {
   const s = data.summary;
-  const attention = s.bank_only + s.ledger_only + s.rejected || Number(s.difference);
+  // same rule as the CLI exit code; with nothing unmatched the difference is only deducted fees
+  const attention = s.bank_only + s.ledger_only + s.rejected;
   $("cards").replaceChildren(
     card("Baris bank", s.bank_rows, idr(s.bank_total)),
     card("Baris ledger", s.ledger_rows, idr(s.ledger_total)),
