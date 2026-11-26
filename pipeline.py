@@ -156,6 +156,8 @@ def _load_raw(con, role, name, data, file_hash):
         fmt, rows = parse_export(data.decode("utf-8-sig"))
     except ValueError as e:  # includes UnicodeDecodeError
         raise PipelineError(f"{role} file {name}: {e}") from None
+    if not rows:
+        raise PipelineError(f"{role} file {name}: no data rows")
     # Own transaction: a raw file is either fully present or absent, whatever happens to the run.
     con.begin()
     try:

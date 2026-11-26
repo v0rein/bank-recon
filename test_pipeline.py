@@ -64,12 +64,21 @@ def test_rejects_reasons():
 
 def test_all_rejected_fails_run():
     con = connect()
-    with pytest.raises(PipelineError):
-        go(con, csv_bytes("xx/11/2026,100,bad"))
+    # bank stages fine, ledger fails later in the same transaction
+    with pytest.raises(PipelineError, match="ledger file ledger.csv: no valid rows"):
+        go(con, ledger=csv_bytes("xx/11/2026,100,bad"))
     status, error = con.execute("SELECT status, error FROM runs").fetchone()
     assert status == "failed" and error
-    # main transaction rolled back: nothing staged for the failed run
-    assert con.execute("SELECT count(*) FROM staging").fetchone() == (0,)
+    # main transaction rolled back; raw layer (own transaction) kept
+    for table in ("staging", "rejects", "matched"):
+        assert con.execute(f"SELECT count(*) FROM {table}").fetchone() == (0,), table
+    assert con.execute("SELECT count(*) FROM raw_rows").fetchone() == (3,)
+
+def test_empty_file_fails_run():
+    con = connect()
+    with pytest.raises(PipelineError, match="bank file bank.csv: no data rows"):
+        go(con, csv_bytes())
+    assert con.execute("SELECT status, error FROM runs").fetchone() == ("failed", "bank file bank.csv: no data rows")
 
 def test_unknown_format_fails_run():
     con = connect()
