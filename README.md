@@ -66,8 +66,8 @@ uv run python app.py
 uv run pytest -q
 ```
 
-CLI exit codes: `0` everything matched, `1` some rows are unmatched, `2` the run failed (unrecognized file, no
-valid rows, DB error). That makes it usable from cron or CI.
+CLI exit codes: `0` every row reconciled, `1` needs attention (unmatched or rejected rows), `2` the run failed
+(unrecognized file, no valid rows, DB error, invalid flag). That makes it usable from cron or CI.
 
 ### Input formats
 

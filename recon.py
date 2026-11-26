@@ -150,7 +150,7 @@ def main():
     print(f"Rejected    : {s['rejected']:>5}   (table rejects in {a.db})")
     print(f"Report      : {a.out}")
     print(f"Run ID      : {out['run_id']}")
-    sys.exit(1 if s["bank_only"] or s["ledger_only"] else 0)
+    sys.exit(1 if s["bank_only"] or s["ledger_only"] or s["rejected"] else 0)
 
 
 if __name__ == "__main__":

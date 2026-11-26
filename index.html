@@ -111,15 +111,15 @@ function card(k, v, s, cls = "") {
 
 function render() {
   const s = data.summary;
-  const unmatched = s.bank_only + s.ledger_only;
+  const attention = s.bank_only + s.ledger_only + s.rejected || Number(s.difference);
   $("cards").replaceChildren(
     card("Baris bank", s.bank_rows, idr(s.bank_total)),
     card("Baris ledger", s.ledger_rows, idr(s.ledger_total)),
     card("Cocok", s.matched, `${s.matched_gap} beda tanggal` + (s.matched_fee ? `, ${s.matched_fee} potong biaya (${idr(s.fee_total)})` : ""), "ok"),
     card("Hanya di bank", s.bank_only, idr(s.bank_only_total), s.bank_only ? "bad" : "ok"),
     card("Hanya di ledger", s.ledger_only, idr(s.ledger_only_total), s.ledger_only ? "bad" : "ok"),
-    card("Selisih saldo", idr(s.difference), unmatched ? "Perlu dicek" : "Seimbang", Number(s.difference) ? "bad" : "ok"),
-    card("Ditolak", s.rejected, s.rejected ? "Baris tidak terbaca" : "Semua baris terbaca", s.rejected ? "bad" : "ok"),
+    card("Selisih saldo", idr(s.difference), attention ? "Perlu dicek" : "Seimbang", attention ? "bad" : "ok"),
+    card("Ditolak", s.rejected, s.rejected ? "Tidak ikut dicocokkan" : "Tidak ada", s.rejected ? "bad" : "ok"),
   );
   const rej = data.rejects || [];
   $("rej-rows").replaceChildren(...rej.map(x => {

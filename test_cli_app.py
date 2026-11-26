@@ -28,6 +28,13 @@ def test_cli_exit_codes(tmp_path):
     bad = cli(tmp_path, str(tmp_path / "bad.csv"), ledger)
     assert bad.returncode == 2 and bad.stderr.strip()
 
+def test_cli_rejects_alone_exit_1(tmp_path):
+    ledger = write(tmp_path / "l.csv", "2026-11-01,15000000,Pelunasan PT Maju Jaya")
+    bank = write(tmp_path / "b.csv", "2026-11-01,15000000,SETORAN PT MAJU JAYA", "PEND,1000000,TRF PENDING")
+    r = cli(tmp_path, bank, ledger)
+    assert r.returncode == 1, r.stdout + r.stderr
+    assert "Bank only   :     0" in r.stdout and "Rejected    :     1" in r.stdout
+
 def test_cli_report_injection_safe(tmp_path):
     desc = '"=HYPERLINK(""x"")"'
     r = cli(tmp_path, write(tmp_path / "b.csv", f"2026-11-01,100,{desc}"),
