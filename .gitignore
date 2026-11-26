@@ -1,0 +1,8 @@
+__pycache__/
+*.duckdb
+*.duckdb.wal
+.venv/
+.pytest_cache/
+/report.csv
+.lil-slim/
+uv.lock.bak

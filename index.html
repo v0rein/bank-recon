@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rekonsiliasi Bank</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1a1d23; --muted: #555b66; --line: #dde1e7;
+    --primary: #1f4fd1; --ok: #146c43; --warn: #8a5a00; --bad: #b02a37;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); }
+  main { max-width: 1200px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  p.lead { color: var(--muted); margin: 0 0 24px; }
+  form { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 20px;
+         display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); align-items: end; }
+  label { display: block; font-weight: 600; margin-bottom: 6px; }
+  .hint { font-weight: 400; color: var(--muted); font-size: .85rem; }
+  input[type=file], input[type=number] { width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; font: inherit; }
+  button { font: inherit; font-weight: 600; padding: 10px 16px; border-radius: 6px; border: 1px solid var(--primary); cursor: pointer; min-height: 44px; }
+  button.primary { background: var(--primary); color: #fff; }
+  button.secondary { background: #fff; color: var(--primary); }
+  button:disabled { opacity: .6; cursor: progress; }
+  :focus-visible { outline: 3px solid #f0a500; outline-offset: 2px; }
+  #error { color: var(--bad); background: #fdecee; border: 1px solid #f3c2c7; border-radius: 6px; padding: 12px; margin-top: 16px; }
+  .cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); margin: 24px 0; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px; }
+  .card .k { color: var(--muted); font-size: .85rem; }
+  .card .v { font-size: 1.35rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .card .s { font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .card.ok .v { color: var(--ok); } .card.bad .v { color: var(--bad); }
+  .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .toolbar fieldset { border: 0; padding: 0; margin: 0 auto 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .toolbar legend { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .chip { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--line); background: #fff; border-radius: 999px; padding: 6px 12px; cursor: pointer; min-height: 36px; }
+  .chip:has(input:checked) { border-color: var(--primary); background: #e8eefc; }
+  .table-wrap { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+  table { border-collapse: collapse; width: 100%; min-width: 900px; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+  th { background: #eef1f5; font-size: .85rem; position: sticky; top: 0; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
+  .MATCHED { background: #d8f0e3; color: var(--ok); }
+  .MATCHED_DATE_DIFF { background: #fdf0d0; color: var(--warn); }
+  .BANK_ONLY, .LEDGER_ONLY { background: #fbdde0; color: var(--bad); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Rekonsiliasi Bank</h1>
+  <p class="lead">Upload mutasi bank dan catatan internal (CSV: <code>date, amount, description</code>). Transaksi dicocokkan berdasarkan nominal dan tanggal.</p>
+
+  <form id="f">
+    <div><label for="bank">Mutasi bank</label><input id="bank" type="file" accept=".csv,text/csv" required></div>
+    <div><label for="ledger">Catatan internal (ledger)</label><input id="ledger" type="file" accept=".csv,text/csv" required></div>
+    <div><label for="days">Toleransi tanggal <span class="hint">(hari)</span></label><input id="days" type="number" min="0" max="31" value="3" required></div>
+    <div><button class="primary" id="go" type="submit">Cocokkan</button></div>
+  </form>
+  <div id="error" role="alert" hidden></div>
+
+  <section id="result" hidden aria-live="polite">
+    <div class="cards" id="cards"></div>
+    <div class="toolbar">
+      <fieldset id="filters"><legend>Filter status</legend></fieldset>
+      <button class="secondary" id="dl" type="button">Download CSV</button>
+    </div>
+    <div class="table-wrap"><table>
+      <thead><tr><th>Status</th><th>Tgl bank</th><th>Deskripsi bank</th><th>Tgl ledger</th><th>Deskripsi ledger</th><th>Nominal</th><th>Selisih hari</th><th>Kemiripan</th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const idr = s => Number(s).toLocaleString("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
+const LABEL = { MATCHED: "Cocok", MATCHED_DATE_DIFF: "Cocok, beda tanggal", BANK_ONLY: "Hanya di bank", LEDGER_ONLY: "Hanya di ledger" };
+let data = null;
+
+function cell(text, cls) {
+  const td = document.createElement("td");
+  td.textContent = text;            // textContent: CSV content never parsed as HTML
+  if (cls) td.className = cls;
+  return td;
+}
+
+function card(k, v, s, cls = "") {
+  const d = document.createElement("div");
+  d.className = "card " + cls;
+  d.innerHTML = '<div class="k"></div><div class="v"></div><div class="s"></div>';
+  d.children[0].textContent = k; d.children[1].textContent = v; d.children[2].textContent = s || "";
+  return d;
+}
+
+function render() {
+  const s = data.summary;
+  const unmatched = s.bank_only + s.ledger_only;
+  $("cards").replaceChildren(
+    card("Baris bank", s.bank_rows, idr(s.bank_total)),
+    card("Baris ledger", s.ledger_rows, idr(s.ledger_total)),
+    card("Cocok", s.matched, `${s.matched_gap} beda tanggal`, "ok"),
+    card("Hanya di bank", s.bank_only, idr(s.bank_only_total), s.bank_only ? "bad" : "ok"),
+    card("Hanya di ledger", s.ledger_only, idr(s.ledger_only_total), s.ledger_only ? "bad" : "ok"),
+    card("Selisih saldo", idr(s.difference), unmatched ? "Perlu dicek" : "Seimbang", Number(s.difference) ? "bad" : "ok"),
+  );
+
+  const counts = {};
+  data.rows.forEach(r => counts[r[0]] = (counts[r[0]] || 0) + 1);
+  const fs = $("filters");
+  fs.querySelectorAll("label").forEach(l => l.remove());
+  Object.keys(LABEL).forEach(st => {
+    const l = document.createElement("label");
+    l.className = "chip";
+    l.innerHTML = '<input type="checkbox" checked> <span></span>';
+    l.querySelector("input").value = st;
+    l.querySelector("span").textContent = `${LABEL[st]} (${counts[st] || 0})`;
+    fs.append(l);
+  });
+  drawRows();
+}
+
+function drawRows() {
+  const on = new Set([...$("filters").querySelectorAll("input:checked")].map(i => i.value));
+  const trs = data.rows.filter(r => on.has(r[0])).map(r => {
+    const tr = document.createElement("tr");
+    const st = cell(""); const b = document.createElement("span");
+    b.className = "badge " + r[0]; b.textContent = LABEL[r[0]]; st.append(b);
+    tr.append(st, cell(r[2]), cell(r[3]), cell(r[5]), cell(r[6]), cell(idr(r[7]), "num"), cell(r[8], "num"), cell(r[9], "num"));
+    return tr;
+  });
+  $("rows").replaceChildren(...trs);
+}
+
+$("filters").addEventListener("change", drawRows);
+
+$("f").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("error").hidden = true;
+  $("go").disabled = true; $("go").textContent = "Memproses…";
+  try {
+    const [bank, ledger] = await Promise.all([$("bank").files[0].text(), $("ledger").files[0].text()]);
+    const res = await fetch("/api/reconcile", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bank, ledger, days: Number($("days").value) }) });
+    const out = await res.json();
+    if (!res.ok) throw new Error(out.error || "Gagal memproses");
+    data = out; render(); $("result").hidden = false;
+  } catch (err) {
+    $("error").textContent = err.message; $("error").hidden = false; $("result").hidden = true;
+  } finally {
+    $("go").disabled = false; $("go").textContent = "Cocokkan";
+  }
+});
+
+$("dl").addEventListener("click", () => {
+  const esc = v => {
+    v = String(v);
+    if (/^[=+\-@\t\r]/.test(v) && isNaN(v)) v = "'" + v;   // block Excel formula injection from descriptions
+    return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
+  };
+  const csv = [data.header, ...data.rows].map(r => r.map(esc).join(",")).join("\r\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv" }));
+  a.download = "rekonsiliasi.csv"; a.click(); URL.revokeObjectURL(a.href);
+});
+</script>
+</body>
+</html>
