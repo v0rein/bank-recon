@@ -108,3 +108,14 @@ def test_samples_reconcile(name, rejects):
     s = out["summary"]
     assert s["matched"] == 7 and s["bank_only"] == 2 and s["ledger_only"] == 1
     assert con.execute("SELECT DISTINCT format FROM raw_rows WHERE source_file = ?", [name]).fetchone() == (name[:-4],)
+
+def test_lineage_loaded_at_is_raw_load_time():
+    con = connect()
+    go(con, csv_bytes("2026-11-01,15000000,SETORAN PT MAJU JAYA", "xx/11/2026,100,bad"))
+    out = go(con, csv_bytes("2026-11-01,15000000,SETORAN PT MAJU JAYA", "xx/11/2026,100,bad"))  # replay, later run
+    raw = dict(con.execute("SELECT line, loaded_at FROM raw_rows WHERE file_hash = "
+                           "(SELECT file_hash FROM staging WHERE run_id = ? AND role = 'bank' LIMIT 1)",
+                           [out["run_id"]]).fetchall())
+    staged = con.execute("SELECT line, loaded_at FROM staging WHERE run_id = ? AND role = 'bank'", [out["run_id"]]).fetchall()
+    rejected = con.execute("SELECT line, loaded_at FROM rejects WHERE run_id = ?", [out["run_id"]]).fetchall()
+    assert staged == [(2, raw[2])] and rejected == [(3, raw[3])]

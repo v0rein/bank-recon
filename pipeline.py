@@ -62,7 +62,7 @@ CREATE TABLE IF NOT EXISTS staging (
     date        DATE NOT NULL,
     amount      DECIMAL(18,2) NOT NULL,
     description VARCHAR NOT NULL,
-    loaded_at   TIMESTAMP NOT NULL DEFAULT (now() AT TIME ZONE 'UTC'),
+    loaded_at   TIMESTAMP NOT NULL,            -- raw_rows.loaded_at of the source line
     PRIMARY KEY (run_id, role, line)
 );
 
@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS rejects (
     raw_amount  VARCHAR,
     raw_desc    VARCHAR,
     reason      VARCHAR NOT NULL,              -- bad_date | bad_amount | zero_amount | future_date | duplicate_in_file
+    loaded_at   TIMESTAMP NOT NULL,            -- raw_rows.loaded_at of the source line
     PRIMARY KEY (run_id, role, line)
 );
 
@@ -191,24 +192,24 @@ def _check(raw_date, raw_amount, today):
 
 def _stage(con, run_id, role, name, file_hash, today):
     """Split raw rows into staging/rejects, then read staging back so matching uses stored values."""
-    raw = con.execute("SELECT line, raw_date, raw_amount, raw_desc FROM raw_rows WHERE file_hash = ? ORDER BY line",
+    raw = con.execute("SELECT line, raw_date, raw_amount, raw_desc, loaded_at FROM raw_rows WHERE file_hash = ? ORDER BY line",
                       [file_hash]).fetchall()
     good, bad, seen = [], [], set()
-    for line, raw_date, raw_amount, raw_desc in raw:
+    for line, raw_date, raw_amount, raw_desc, loaded_at in raw:
         reason, d, a = _check(raw_date or "", raw_amount or "", today)
         if not reason and (raw_date, raw_amount, raw_desc) in seen:
             reason = "duplicate_in_file"
         seen.add((raw_date, raw_amount, raw_desc))
         if reason:
-            bad.append([run_id, role, file_hash, name, line, raw_date, raw_amount, raw_desc, reason])
+            bad.append([run_id, role, file_hash, name, line, raw_date, raw_amount, raw_desc, reason, loaded_at])
         else:
-            good.append([run_id, role, file_hash, name, line, d, a, raw_desc or ""])
+            good.append([run_id, role, file_hash, name, line, d, a, raw_desc or "", loaded_at])
     if not good:
         raise PipelineError(f"{role} file {name}: no valid rows ({len(bad)} rejected)")
-    con.executemany("INSERT INTO staging (run_id, role, file_hash, source_file, line, date, amount, description) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?)", good)
+    con.executemany("INSERT INTO staging (run_id, role, file_hash, source_file, line, date, amount, description, loaded_at) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", good)
     if bad:
-        con.executemany("INSERT INTO rejects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", bad)
+        con.executemany("INSERT INTO rejects VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", bad)
     rows = con.execute("SELECT line, date, amount, description FROM staging WHERE run_id = ? AND role = ? ORDER BY line",
                        [run_id, role]).fetchall()
     return [{"line": l, "date": d, "amount": a, "description": desc} for l, d, a, desc in rows]
