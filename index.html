@@ -44,7 +44,10 @@
   .badge { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: .78rem; font-weight: 700; white-space: nowrap; }
   .MATCHED { background: #d8f0e3; color: var(--ok); }
   .MATCHED_DATE_DIFF { background: #fdf0d0; color: var(--warn); }
+  .MATCHED_FEE { background: #ece4fb; color: #5b2bb5; }
   .BANK_ONLY, .LEDGER_ONLY { background: #fbdde0; color: var(--bad); }
+  h2 { font-size: 1.1rem; margin: 32px 0 4px; }
+  #rejects p.hint { margin: 0 0 12px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -57,6 +60,7 @@
     <div><label for="bank">Mutasi bank</label><input id="bank" type="file" accept=".csv,text/csv" required></div>
     <div><label for="ledger">Catatan internal (ledger)</label><input id="ledger" type="file" accept=".csv,text/csv" required></div>
     <div><label for="days">Toleransi tanggal <span class="hint">(hari)</span></label><input id="days" type="number" min="0" max="31" value="3" required></div>
+    <div><label for="fee_max">Batas biaya admin <span class="hint">(Rp)</span></label><input id="fee_max" type="number" min="0" max="1000000" step="any" value="10000" required></div>
     <div><button class="primary" id="go" type="submit">Cocokkan</button></div>
   </form>
   <div id="error" role="alert" hidden></div>
@@ -68,16 +72,26 @@
       <button class="secondary" id="dl" type="button">Download CSV</button>
     </div>
     <div class="table-wrap"><table>
-      <thead><tr><th>Status</th><th>Tgl bank</th><th>Deskripsi bank</th><th>Tgl ledger</th><th>Deskripsi ledger</th><th>Nominal</th><th>Selisih hari</th><th>Kemiripan</th></tr></thead>
+      <thead><tr><th>Status</th><th>Tgl bank</th><th>Deskripsi bank</th><th>Tgl ledger</th><th>Deskripsi ledger</th><th>Nominal</th><th>Selisih hari</th><th>Kemiripan</th><th>Biaya</th></tr></thead>
       <tbody id="rows"></tbody>
     </table></div>
+    <section id="rejects" hidden aria-labelledby="rej-h">
+      <h2 id="rej-h">Baris ditolak</h2>
+      <p class="hint">Baris ini tidak ikut dicocokkan. Nilai ditampilkan apa adanya dari file.</p>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Sumber</th><th>Baris</th><th>Tanggal</th><th>Jumlah</th><th>Keterangan</th><th>Alasan</th></tr></thead>
+        <tbody id="rej-rows"></tbody>
+      </table></div>
+    </section>
   </section>
 </main>
 
 <script>
 const $ = id => document.getElementById(id);
 const idr = s => Number(s).toLocaleString("id-ID", { style: "currency", currency: "IDR", minimumFractionDigits: 0, maximumFractionDigits: 2 });
-const LABEL = { MATCHED: "Cocok", MATCHED_DATE_DIFF: "Cocok, beda tanggal", BANK_ONLY: "Hanya di bank", LEDGER_ONLY: "Hanya di ledger" };
+const LABEL = { MATCHED: "Cocok", MATCHED_DATE_DIFF: "Cocok, beda tanggal", MATCHED_FEE: "Cocok, potong biaya", BANK_ONLY: "Hanya di bank", LEDGER_ONLY: "Hanya di ledger" };
+const REASON = { bad_date: "Tanggal tidak valid", bad_amount: "Jumlah tidak valid", zero_amount: "Jumlah nol",
+  future_date: "Tanggal di masa depan", duplicate_in_file: "Duplikat dalam file" };
 let data = null;
 
 function cell(text, cls) {
@@ -101,11 +115,20 @@ function render() {
   $("cards").replaceChildren(
     card("Baris bank", s.bank_rows, idr(s.bank_total)),
     card("Baris ledger", s.ledger_rows, idr(s.ledger_total)),
-    card("Cocok", s.matched, `${s.matched_gap} beda tanggal`, "ok"),
+    card("Cocok", s.matched, `${s.matched_gap} beda tanggal, ${s.matched_fee} potong biaya (${idr(s.fee_total)})`, "ok"),
     card("Hanya di bank", s.bank_only, idr(s.bank_only_total), s.bank_only ? "bad" : "ok"),
     card("Hanya di ledger", s.ledger_only, idr(s.ledger_only_total), s.ledger_only ? "bad" : "ok"),
     card("Selisih saldo", idr(s.difference), unmatched ? "Perlu dicek" : "Seimbang", Number(s.difference) ? "bad" : "ok"),
+    card("Ditolak", s.rejected, s.rejected ? "Baris tidak terbaca" : "Semua baris terbaca", s.rejected ? "bad" : "ok"),
   );
+  const rej = data.rejects || [];
+  $("rej-rows").replaceChildren(...rej.map(x => {
+    const tr = document.createElement("tr");
+    tr.append(cell(`${x.role === "bank" ? "Bank" : "Ledger"} · ${x.source_file}`), cell(x.line, "num"), cell(x.raw_date),
+      cell(x.raw_amount, "num"), cell(x.raw_desc), cell(REASON[x.reason] || x.reason));
+    return tr;
+  }));
+  $("rejects").hidden = !rej.length;
 
   const counts = {};
   data.rows.forEach(r => counts[r[0]] = (counts[r[0]] || 0) + 1);
@@ -128,7 +151,7 @@ function drawRows() {
     const tr = document.createElement("tr");
     const st = cell(""); const b = document.createElement("span");
     b.className = "badge " + r[0]; b.textContent = LABEL[r[0]]; st.append(b);
-    tr.append(st, cell(r[2]), cell(r[3]), cell(r[5]), cell(r[6]), cell(idr(r[7]), "num"), cell(r[8], "num"), cell(r[9], "num"));
+    tr.append(st, cell(r[2]), cell(r[3]), cell(r[5]), cell(r[6]), cell(idr(r[7]), "num"), cell(r[8], "num"), cell(r[9], "num"), cell(r[10] ? idr(r[10]) : "", "num"));
     return tr;
   });
   $("rows").replaceChildren(...trs);
@@ -143,7 +166,7 @@ $("f").addEventListener("submit", async e => {
   try {
     const [bank, ledger] = await Promise.all([$("bank").files[0].text(), $("ledger").files[0].text()]);
     const res = await fetch("/api/reconcile", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ bank, ledger, days: Number($("days").value) }) });
+      body: JSON.stringify({ bank, ledger, days: Number($("days").value), fee_max: $("fee_max").value }) });
     const out = await res.json();
     if (!res.ok) throw new Error(out.error || "Gagal memproses");
     data = out; render(); $("result").hidden = false;
