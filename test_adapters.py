@@ -50,3 +50,28 @@ def test_mandiri_debit_kredit():
 def test_unknown_format_raises():
     with pytest.raises(ValueError, match="unrecognized format"):
         parse_export("a,b,c\n1,2,3\n")
+
+@pytest.mark.parametrize("header, line", [
+    ("date,amount,description,account", "2026-11-01,100,X,ACC1"),
+    ("description,date,amount", "X,2026-11-01,100"),
+    ("date,amount,description,,", "2026-11-01,100,X,,"),
+])
+def test_generic_tolerant_header(header, line):
+    fmt, rows = parse_export(f"{header}\n{line}\n")
+    assert fmt == "generic"
+    assert rows == [{"line": 2, "raw_date": "2026-11-01", "raw_amount": "100", "raw_desc": "X"}]
+
+BCA_HEAD = "Tanggal,Keterangan,Cabang,Jumlah,CR/DB,Saldo\n"
+
+def test_bca_upper_footer_skipped():
+    fmt, rows = parse_export(BCA_HEAD + "01/11/2026,A,0998,100.00,CR,x\nSALDO AWAL,,,,,0.00\nMUTASI KREDIT,,,,,1\n")
+    assert fmt == "bca" and [r["raw_desc"] for r in rows] == ["A"]
+
+def test_bca_sign_marker():
+    from recon import parse_amount
+    fmt, rows = parse_export(BCA_HEAD + "01/11/2026,A,0998,100.00,db,x\n02/11/2026,B,0998,100.00, cr ,x\n"
+                             "03/11/2026,C,0998,100.00,,x\n04/11/2026,D,0998,100.00,XX,x\n")
+    assert [r["raw_amount"] for r in rows] == ["-100.00", "100.00", "CR/DB  100.00", "CR/DB XX 100.00"]
+    for r in rows[2:]:
+        with pytest.raises(ValueError):
+            parse_amount(r["raw_amount"])
