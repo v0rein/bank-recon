@@ -14,7 +14,7 @@ def test_generic_passthrough():
 
 def test_bca_preamble_footer_bom():
     text = (
-        "﻿Informasi Rekening - Mutasi Rekening\r\n"
+        "\ufeffInformasi Rekening - Mutasi Rekening\r\n"
         "No. Rekening : 1234567890\r\n"
         "Periode : 01/11/2026 - 30/11/2026\r\n"
         "Tanggal,Keterangan,Cabang,Jumlah,CR/DB,Saldo\r\n"
