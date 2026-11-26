@@ -69,46 +69,47 @@ def similarity(a, b):
     return SequenceMatcher(None, a.lower(), b.lower()).ratio()
 
 
-def reconcile(bank, ledger, days=3):
-    """One-to-one match: equal amount, date within `days`.
-    Best pairs first: closest date, then most similar description.
+def reconcile(bank, ledger, days=3, fee_max=Decimal("10000")):
+    """One-to-one match: equal amount (or credit short by a bank fee, 0 < fee <= fee_max), date within `days`.
+    Best pairs first: exact before fee, then closest date, then most similar description.
     ponytail: greedy, not optimal assignment; no split/merged payments (1-to-many). Add when real data needs it.
     """
     candidates = []
     for bi, b in enumerate(bank):
         for li, l in enumerate(ledger):
-            if b["amount"] != l["amount"]:
+            fee = l["amount"] - b["amount"]
+            if fee and not (b["amount"] > 0 and l["amount"] > 0 and 0 < fee <= fee_max):
                 continue
             gap = abs((b["date"] - l["date"]).days)
             if gap <= days:
-                candidates.append((gap, -similarity(b["description"], l["description"]), bi, li))
+                candidates.append((fee > 0, gap, -similarity(b["description"], l["description"]), bi, li, fee))
     candidates.sort()
     used_b, used_l, matches = set(), set(), []
-    for gap, neg_sim, bi, li in candidates:
+    for _, gap, neg_sim, bi, li, fee in candidates:
         if bi in used_b or li in used_l:
             continue
         used_b.add(bi)
         used_l.add(li)
-        matches.append((bank[bi], ledger[li], gap, -neg_sim))
+        matches.append((bank[bi], ledger[li], gap, -neg_sim, fee))
     unmatched_bank = [b for i, b in enumerate(bank) if i not in used_b]
     unmatched_ledger = [l for i, l in enumerate(ledger) if i not in used_l]
     return matches, unmatched_bank, unmatched_ledger
 
 
 HEADER = ["status", "bank_line", "bank_date", "bank_desc", "ledger_line", "ledger_date",
-          "ledger_desc", "amount", "date_gap", "desc_similarity"]
+          "ledger_desc", "amount", "date_gap", "desc_similarity", "fee"]
 
 
 def report_rows(matches, ub, ul):
     out = []
-    for b, l, gap, sim in matches:
-        status = "MATCHED" if gap == 0 else "MATCHED_DATE_DIFF"
+    for b, l, gap, sim, fee in matches:
+        status = "MATCHED_FEE" if fee > 0 else "MATCHED" if gap == 0 else "MATCHED_DATE_DIFF"
         out.append([status, b["line"], str(b["date"]), b["description"], l["line"], str(l["date"]),
-                    l["description"], str(b["amount"]), gap, f"{sim:.2f}"])
+                    l["description"], str(b["amount"]), gap, f"{sim:.2f}", str(fee) if fee > 0 else ""])
     for b in ub:
-        out.append(["BANK_ONLY", b["line"], str(b["date"]), b["description"], "", "", "", str(b["amount"]), "", ""])
+        out.append(["BANK_ONLY", b["line"], str(b["date"]), b["description"], "", "", "", str(b["amount"]), "", "", ""])
     for l in ul:
-        out.append(["LEDGER_ONLY", "", "", "", l["line"], str(l["date"]), l["description"], str(l["amount"]), "", ""])
+        out.append(["LEDGER_ONLY", "", "", "", l["line"], str(l["date"]), l["description"], str(l["amount"]), "", "", ""])
     return out
 
 
@@ -149,6 +150,7 @@ def main():
     print(f"Bank rows   : {len(bank):>5}   total {total(bank):>18,.2f}")
     print(f"Ledger rows : {len(ledger):>5}   total {total(ledger):>18,.2f}")
     print(f"Matched     : {len(matches):>5}   ({sum(1 for m in matches if m[2]):d} with date gap)")
+    print(f"Matched fee : {sum(1 for m in matches if m[4]):>5}   total fees {sum((m[4] for m in matches), Decimal(0)):>16,.2f}")
     print(f"Bank only   : {len(ub):>5}   total {total(ub):>18,.2f}")
     print(f"Ledger only : {len(ul):>5}   total {total(ul):>18,.2f}")
     print(f"Difference  :          {total(bank) - total(ledger):>18,.2f}")

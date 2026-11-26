@@ -1,7 +1,7 @@
 from datetime import date
 from decimal import Decimal as D
 
-from recon import parse_amount, reconcile
+from recon import parse_amount, reconcile, report_rows
 
 
 def row(d, amt, desc=""):
@@ -36,7 +36,37 @@ def test_reconcile():
     assert len(m) == 2 and len(ub) == 2 and len(ul) == 2
 
 
+def test_fee_match():
+    m, ub, ul = reconcile([row("2026-11-05", "4993500", "TRF MASUK")],
+                          [row("2026-11-05", "5000000", "Invoice 7")], days=3)
+    assert len(m) == 1 and m[0][4] == D("6500") and not ub and not ul
+    assert report_rows(m, ub, ul)[0][0] == "MATCHED_FEE"
+    assert report_rows(m, ub, ul)[0][10] == "6500"
+
+
+def test_fee_above_max_unmatched():
+    m, ub, ul = reconcile([row("2026-11-05", "4980000")], [row("2026-11-05", "5000000")], fee_max=D("10000"))
+    assert not m and len(ub) == 1 and len(ul) == 1
+
+
+def test_exact_beats_fee():
+    bank = [row("2026-11-05", "5000000", "A")]
+    ledger = [row("2026-11-05", "5006500", "fee cand"), row("2026-11-07", "5000000", "exact")]
+    m, _, ul = reconcile(bank, ledger)
+    assert m[0][1]["description"] == "exact" and m[0][4] == 0
+    assert [l["description"] for l in ul] == ["fee cand"]
+
+
+def test_fee_credits_only():
+    m, ub, ul = reconcile([row("2026-11-05", "-5006500")], [row("2026-11-05", "-5000000")])
+    assert not m
+
+
 if __name__ == "__main__":
     test_parse_amount()
     test_reconcile()
+    test_fee_match()
+    test_fee_above_max_unmatched()
+    test_exact_beats_fee()
+    test_fee_credits_only()
     print("ok")
