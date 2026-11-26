@@ -54,7 +54,7 @@
 <body>
 <main>
   <h1>Rekonsiliasi Bank</h1>
-  <p class="lead">Upload mutasi bank dan catatan internal (CSV: <code>date, amount, description</code>). Transaksi dicocokkan berdasarkan nominal dan tanggal.</p>
+  <p class="lead">Upload mutasi bank (CSV generik <code>date, amount, description</code>, atau format mirip ekspor BCA/Mandiri) dan catatan internal. Transaksi dicocokkan berdasarkan nominal dan tanggal, termasuk potongan biaya admin.</p>
 
   <form id="f">
     <div><label for="bank">Mutasi bank</label><input id="bank" type="file" accept=".csv,text/csv" required></div>
@@ -115,7 +115,7 @@ function render() {
   $("cards").replaceChildren(
     card("Baris bank", s.bank_rows, idr(s.bank_total)),
     card("Baris ledger", s.ledger_rows, idr(s.ledger_total)),
-    card("Cocok", s.matched, `${s.matched_gap} beda tanggal, ${s.matched_fee} potong biaya (${idr(s.fee_total)})`, "ok"),
+    card("Cocok", s.matched, `${s.matched_gap} beda tanggal` + (s.matched_fee ? `, ${s.matched_fee} potong biaya (${idr(s.fee_total)})` : ""), "ok"),
     card("Hanya di bank", s.bank_only, idr(s.bank_only_total), s.bank_only ? "bad" : "ok"),
     card("Hanya di ledger", s.ledger_only, idr(s.ledger_only_total), s.ledger_only ? "bad" : "ok"),
     card("Selisih saldo", idr(s.difference), unmatched ? "Perlu dicek" : "Seimbang", Number(s.difference) ? "bad" : "ok"),
@@ -124,7 +124,7 @@ function render() {
   const rej = data.rejects || [];
   $("rej-rows").replaceChildren(...rej.map(x => {
     const tr = document.createElement("tr");
-    tr.append(cell(`${x.role === "bank" ? "Bank" : "Ledger"} · ${x.source_file}`), cell(x.line, "num"), cell(x.raw_date),
+    tr.append(cell(x.role === "bank" ? "Bank" : "Ledger"), cell(x.line, "num"), cell(x.raw_date),
       cell(x.raw_amount, "num"), cell(x.raw_desc), cell(REASON[x.reason] || x.reason));
     return tr;
   }));
