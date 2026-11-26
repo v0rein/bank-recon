@@ -2,11 +2,11 @@
 ponytail: stdlib http.server, single user, localhost only. Swap to FastAPI/Flask when multi-user or auth needed.
 """
 import json
-from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pipeline
+import recon
 
 HOST, PORT = "127.0.0.1", 8000
 MAX_BODY = 20 * 1024 * 1024  # 20 MB, both CSVs combined
@@ -14,16 +14,9 @@ INDEX = Path(__file__).with_name("index.html")
 
 
 def run(payload):
-    days = int(payload.get("days", 3))
-    if not 0 <= days <= 31:
-        raise ValueError("days must be 0-31")
     raw = payload.get("fee_max")
-    try:
-        fee_max = Decimal(10000 if raw in (None, "") else str(raw))  # 0 is a valid value, not "missing"
-    except InvalidOperation:
-        raise ValueError("fee max must be a number") from None
-    if not fee_max.is_finite() or not 0 <= fee_max <= 1000000:
-        raise ValueError("fee max must be 0-1000000")
+    days = recon.days_arg(payload.get("days", 3))
+    fee_max = recon.fee_max_arg(10000 if raw in (None, "") else raw)  # 0 is a valid value, not "missing"
     con = pipeline.connect(":memory:")
     try:
         return pipeline.run(con, ("bank upload", payload["bank"].encode()),

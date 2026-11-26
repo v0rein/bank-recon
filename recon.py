@@ -48,7 +48,7 @@ def similarity(a, b):
 
 
 def reconcile(bank, ledger, days=3, fee_max=Decimal("10000")):
-    """One-to-one match: equal amount (or credit short by a bank fee, 0 < fee <= fee_max), date within `days`.
+    """One-to-one match: equal amount (or credit short by a bank fee, 0 < fee <= fee_max and fee < credit), date within `days`.
     Best pairs first: exact before fee, then closest date, then most similar description.
     ponytail: greedy, not optimal assignment; no split/merged payments (1-to-many). Add when real data needs it.
     """
@@ -56,7 +56,7 @@ def reconcile(bank, ledger, days=3, fee_max=Decimal("10000")):
     for bi, b in enumerate(bank):
         for li, l in enumerate(ledger):
             fee = l["amount"] - b["amount"]
-            if fee and not (b["amount"] > 0 and l["amount"] > 0 and 0 < fee <= fee_max):
+            if fee and not (b["amount"] > 0 and l["amount"] > 0 and 0 < fee <= fee_max and fee < b["amount"]):
                 continue
             gap = abs((b["date"] - l["date"]).days)
             if gap <= days:
@@ -78,19 +78,6 @@ HEADER = ["status", "bank_line", "bank_date", "bank_desc", "ledger_line", "ledge
           "ledger_desc", "amount", "date_gap", "desc_similarity", "fee"]
 
 
-def report_rows(matches, ub, ul):
-    out = []
-    for b, l, gap, sim, fee in matches:
-        status = "MATCHED_FEE" if fee > 0 else "MATCHED" if gap == 0 else "MATCHED_DATE_DIFF"
-        out.append([status, b["line"], str(b["date"]), b["description"], l["line"], str(l["date"]),
-                    l["description"], str(b["amount"]), gap, f"{sim:.2f}", str(fee) if fee > 0 else ""])
-    for b in ub:
-        out.append(["BANK_ONLY", b["line"], str(b["date"]), b["description"], "", "", "", str(b["amount"]), "", "", ""])
-    for l in ul:
-        out.append(["LEDGER_ONLY", "", "", "", l["line"], str(l["date"]), l["description"], str(l["amount"]), "", "", ""])
-    return out
-
-
 def _safe(v):
     """Prefix text that Excel would run as a formula (CSV injection)."""
     s = str(v)
@@ -108,10 +95,27 @@ def write_report(path, header, rows):
         w.writerows([_safe(c) for c in r] for r in [header, *rows])
 
 
+class ParamError(argparse.ArgumentTypeError, ValueError):
+    """Bad run parameter: argparse prints the message as is (exit 2), app.py turns it into a 400."""
+
+def days_arg(s):
+    """Shared by the CLI and app.run so both accept exactly the same values."""
+    try:
+        v = int(str(s))
+    except ValueError:
+        v = -1
+    if not 0 <= v <= 31:
+        raise ParamError(f"days must be a whole number 0-31, got {s!r}")
+    return v
+
 def fee_max_arg(s):
-    v = parse_amount(s)
-    if not v.is_finite() or v < 0:
-        raise ValueError(s)
+    try:
+        v = Decimal(str(s))
+    except InvalidOperation:
+        v = Decimal("NaN")
+    # range before quantize: quantize raises on huge values; 2 decimals so the stored DECIMAL(18,2) is the value used
+    if not (v.is_finite() and 0 <= v <= 1000000 and v == v.quantize(Decimal("0.01"))):
+        raise ParamError(f"fee max must be a number 0-1000000 with at most 2 decimals, got {s!r}")
     return v
 
 
@@ -121,7 +125,7 @@ def main():
     p = argparse.ArgumentParser(description="Bank reconciliation")
     p.add_argument("bank")
     p.add_argument("ledger")
-    p.add_argument("--days", type=int, default=3, help="max date gap in days (default 3)")
+    p.add_argument("--days", type=days_arg, default=3, help="max date gap in days (default 3)")
     p.add_argument("--fee-max", type=fee_max_arg, default=Decimal("10000"), help="max bank fee on credits (default 10000)")
     p.add_argument("--db", default="recon.duckdb", help="DuckDB file (default recon.duckdb; :memory: for none)")
     p.add_argument("--out", default="report.csv")

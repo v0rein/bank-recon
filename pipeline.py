@@ -246,7 +246,7 @@ def _summary(con, run_id):
     }
 
 def _cell(v):
-    """Report cells as recon.report_rows shapes them: ints stay ints, null -> ''."""
+    """Report cells for CSV/JSON: ints stay ints, null -> ''."""
     if v is None:
         return ""
     if isinstance(v, float):

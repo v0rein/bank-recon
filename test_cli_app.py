@@ -72,6 +72,19 @@ def test_bad_fee_max_rejected():
     r = subprocess.run([sys.executable, "recon.py", "x", "y", "--fee-max", "NaN"], cwd=ROOT, capture_output=True)
     assert r.returncode == 2 and b"--fee-max" in r.stderr
 
+@pytest.mark.parametrize("flag, value", [("--days", "-1"), ("--days", "32"), ("--fee-max", "1e30"),
+                                         ("--fee-max", "6500.009"), ("--fee-max", "-1")])
+def test_cli_bad_flags_exit_2(tmp_path, flag, value):
+    ledger = write(tmp_path / "l.csv", "2026-11-01,15000000,X")
+    r = subprocess.run([sys.executable, "recon.py", ledger, ledger, "--db", ":memory:", flag, value,
+                        "--out", str(tmp_path / "out.csv")], cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 2 and f"argument {flag}" in r.stderr and "invalid" not in r.stderr
+    assert not (tmp_path / "out.csv").exists()
+
+def test_app_run_rejects_fee_max_decimals():
+    with pytest.raises(ValueError):
+        app.run({"bank": LEDGER, "ledger": LEDGER, "fee_max": "6500.009"})
+
 def test_cli_db_error_exits_2(tmp_path):
     ledger = write(tmp_path / "l.csv", "2026-11-01,15000000,X")
     r = subprocess.run([sys.executable, "recon.py", ledger, ledger, "--db", str(tmp_path / "missing" / "r.duckdb"),

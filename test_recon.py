@@ -1,7 +1,11 @@
 from datetime import date
 from decimal import Decimal as D
 
-from recon import parse_amount, reconcile, report_rows
+import argparse
+
+import pytest
+
+from recon import days_arg, fee_max_arg, parse_amount, reconcile
 
 
 def row(d, amt, desc=""):
@@ -40,8 +44,6 @@ def test_fee_match():
     m, ub, ul = reconcile([row("2026-11-05", "4993500", "TRF MASUK")],
                           [row("2026-11-05", "5000000", "Invoice 7")], days=3)
     assert len(m) == 1 and m[0][4] == D("6500") and not ub and not ul
-    assert report_rows(m, ub, ul)[0][0] == "MATCHED_FEE"
-    assert report_rows(m, ub, ul)[0][10] == "6500"
 
 
 def test_fee_above_max_unmatched():
@@ -57,6 +59,22 @@ def test_exact_beats_fee():
     assert [l["description"] for l in ul] == ["fee cand"]
 
 
+def test_fee_below_credit():
+    m, ub, ul = reconcile([row("2026-11-05", "500")], [row("2026-11-05", "10000")])
+    assert not m and len(ub) == 1 and len(ul) == 1
+
+def test_param_validators():
+    assert days_arg("0") == 0 and days_arg(31) == 31
+    assert fee_max_arg("0") == 0 and fee_max_arg("6500.50") == D("6500.50") and fee_max_arg(1000000) == 1000000
+    for bad in ("-1", "32", "x", "2.5"):
+        with pytest.raises(argparse.ArgumentTypeError, match="days"):
+            days_arg(bad)
+    for bad in ("-1", "1000000.01", "1e30", "6500.009", "NaN", "Infinity", "abc"):
+        with pytest.raises(argparse.ArgumentTypeError, match="fee max"):
+            fee_max_arg(bad)
+    with pytest.raises(ValueError):  # app.run catches ValueError
+        fee_max_arg("-1")
+
 def test_fee_credits_only():
     m, ub, ul = reconcile([row("2026-11-05", "-5006500")], [row("2026-11-05", "-5000000")])
     assert not m
@@ -68,5 +86,7 @@ if __name__ == "__main__":
     test_fee_match()
     test_fee_above_max_unmatched()
     test_exact_beats_fee()
+    test_fee_below_credit()
+    test_param_validators()
     test_fee_credits_only()
     print("ok")
