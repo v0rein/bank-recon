@@ -108,13 +108,21 @@ def write_report(path, header, rows):
         w.writerows([_safe(c) for c in r] for r in [header, *rows])
 
 
+def fee_max_arg(s):
+    v = parse_amount(s)
+    if not v.is_finite() or v < 0:
+        raise ValueError(s)
+    return v
+
+
 def main():
+    import duckdb
     import pipeline  # lazy: pipeline imports this module
     p = argparse.ArgumentParser(description="Bank reconciliation")
     p.add_argument("bank")
     p.add_argument("ledger")
     p.add_argument("--days", type=int, default=3, help="max date gap in days (default 3)")
-    p.add_argument("--fee-max", type=parse_amount, default=Decimal("10000"), help="max bank fee on credits (default 10000)")
+    p.add_argument("--fee-max", type=fee_max_arg, default=Decimal("10000"), help="max bank fee on credits (default 10000)")
     p.add_argument("--db", default="recon.duckdb", help="DuckDB file (default recon.duckdb; :memory: for none)")
     p.add_argument("--out", default="report.csv")
     a = p.parse_args()
@@ -127,7 +135,7 @@ def main():
         finally:
             con.close()
         write_report(a.out, out["header"], out["rows"])
-    except (pipeline.PipelineError, OSError) as e:
+    except (pipeline.PipelineError, OSError, duckdb.Error) as e:
         print(e, file=sys.stderr)
         sys.exit(2)  # sys.exit(str) would exit 1, colliding with "unmatched rows"
 

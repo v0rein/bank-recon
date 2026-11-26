@@ -40,7 +40,7 @@ def test_cli_report_injection_safe(tmp_path):
 LEDGER = "date,amount,description\n2026-11-01,15000000,Pelunasan PT Maju Jaya\n"
 
 def test_app_run_returns_rejects():
-    bank = "﻿date,amount,description\n2026-11-01,15000000,SETORAN\nnot-a-date,100,X\n"
+    bank = "\ufeffdate,amount,description\n2026-11-01,15000000,SETORAN\nnot-a-date,100,X\n"
     out = app.run({"bank": bank, "ledger": LEDGER, "days": 3})
     assert out["rejects"][0]["reason"] == "bad_date"
     assert out["rejects"][0]["source_file"] == "bank upload"
@@ -51,3 +51,22 @@ def test_app_run_rejects_bad_days():
         app.run({"bank": LEDGER, "ledger": LEDGER, "days": 99})
     with pytest.raises(ValueError):
         app.run({"bank": LEDGER, "ledger": LEDGER, "days": 3, "fee_max": "-1"})
+
+def test_app_run_fee_max_zero_disables_fee_match():
+    bank = "date,amount,description\n2026-11-01,14993500,SETORAN\n"
+    assert app.run({"bank": bank, "ledger": LEDGER, "days": 3})["summary"]["matched_fee"] == 1
+    out = app.run({"bank": bank, "ledger": LEDGER, "days": 3, "fee_max": 0})
+    assert out["summary"]["matched_fee"] == 0 and out["summary"]["bank_only"] == 1
+
+def test_bad_fee_max_rejected():
+    for v in ("NaN", "Infinity"):
+        with pytest.raises(ValueError):
+            app.run({"bank": LEDGER, "ledger": LEDGER, "fee_max": v})
+    r = subprocess.run([sys.executable, "recon.py", "x", "y", "--fee-max", "NaN"], cwd=ROOT, capture_output=True)
+    assert r.returncode == 2 and b"--fee-max" in r.stderr
+
+def test_cli_db_error_exits_2(tmp_path):
+    ledger = write(tmp_path / "l.csv", "2026-11-01,15000000,X")
+    r = subprocess.run([sys.executable, "recon.py", ledger, ledger, "--db", str(tmp_path / "missing" / "r.duckdb"),
+                        "--out", str(tmp_path / "out.csv")], cwd=ROOT, capture_output=True, text=True)
+    assert r.returncode == 2 and r.stderr.strip()

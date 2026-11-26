@@ -17,11 +17,12 @@ def run(payload):
     days = int(payload.get("days", 3))
     if not 0 <= days <= 31:
         raise ValueError("days must be 0-31")
+    raw = payload.get("fee_max")
     try:
-        fee_max = Decimal(str(payload.get("fee_max") or 10000))
+        fee_max = Decimal(10000 if raw in (None, "") else str(raw))  # 0 is a valid value, not "missing"
     except InvalidOperation:
         raise ValueError("fee max must be a number") from None
-    if not 0 <= fee_max <= 1000000:
+    if not fee_max.is_finite() or not 0 <= fee_max <= 1000000:
         raise ValueError("fee max must be 0-1000000")
     con = pipeline.connect(":memory:")
     try:
