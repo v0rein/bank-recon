@@ -1,14 +1,16 @@
 """Bank reconciliation: match bank statement rows to internal ledger rows.
 
-Usage: python recon.py bank.csv ledger.csv [--days 3] [--out report.csv]
-CSV columns (header required): date, amount, description
+Usage: python recon.py bank.csv ledger.csv [--days 3] [--fee-max 10000] [--db recon.duckdb] [--out report.csv]
+Formats: generic CSV (date, amount, description) or BCA/Mandiri-style exports, see adapters.py
 """
 import argparse
 import csv
+import os
 import sys
-from datetime import date, datetime
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
+from pathlib import Path
 
 DATE_FORMATS = ("%Y-%m-%d", "%d/%m/%Y", "%d-%m-%Y")
 
@@ -39,30 +41,6 @@ def parse_amount(s):
     except InvalidOperation:
         raise ValueError(f"bad amount {s!r}")
     return -v if neg else v
-
-
-def load_rows(f, label):
-    """Parse an open text stream / line iterable. Raises ValueError on bad input."""
-    rows = []
-    reader = csv.DictReader(f)
-    missing = {"date", "amount", "description"} - set(reader.fieldnames or [])
-    if missing:
-        raise ValueError(f"{label}: missing columns {sorted(missing)}")
-    for i, r in enumerate(reader, start=2):
-        try:
-            rows.append({"line": i, "date": parse_date(r["date"]),
-                         "amount": parse_amount(r["amount"]),
-                         "description": (r["description"] or "").strip()})
-        except ValueError as e:
-            raise ValueError(f"{label} line {i}: {e}") from None
-    if not rows:
-        raise ValueError(f"{label}: no data rows")
-    return rows
-
-
-def load(path):
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        return load_rows(f, path)
 
 
 def similarity(a, b):
@@ -124,38 +102,47 @@ def _safe(v):
     return v
 
 
-def write_report(path, matches, ub, ul):
+def write_report(path, header, rows):
     with open(path, "w", newline="", encoding="utf-8") as f:
         w = csv.writer(f)
-        w.writerow(HEADER)
-        w.writerows([_safe(c) for c in r] for r in report_rows(matches, ub, ul))
+        w.writerows([_safe(c) for c in r] for r in [header, *rows])
 
 
 def main():
+    import pipeline  # lazy: pipeline imports this module
     p = argparse.ArgumentParser(description="Bank reconciliation")
     p.add_argument("bank")
     p.add_argument("ledger")
     p.add_argument("--days", type=int, default=3, help="max date gap in days (default 3)")
+    p.add_argument("--fee-max", type=parse_amount, default=Decimal("10000"), help="max bank fee on credits (default 10000)")
+    p.add_argument("--db", default="recon.duckdb", help="DuckDB file (default recon.duckdb; :memory: for none)")
     p.add_argument("--out", default="report.csv")
     a = p.parse_args()
 
     try:
-        bank, ledger = load(a.bank), load(a.ledger)
-    except (ValueError, OSError) as e:
-        sys.exit(str(e))
-    matches, ub, ul = reconcile(bank, ledger, a.days)
-    write_report(a.out, matches, ub, ul)
+        src = [(os.path.basename(f), Path(f).read_bytes()) for f in (a.bank, a.ledger)]
+        con = pipeline.connect(a.db)
+        try:
+            out = pipeline.run(con, *src, days=a.days, fee_max=a.fee_max)
+        finally:
+            con.close()
+        write_report(a.out, out["header"], out["rows"])
+    except (pipeline.PipelineError, OSError) as e:
+        print(e, file=sys.stderr)
+        sys.exit(2)  # sys.exit(str) would exit 1, colliding with "unmatched rows"
 
-    total = lambda rows: sum((r["amount"] for r in rows), Decimal(0))
-    print(f"Bank rows   : {len(bank):>5}   total {total(bank):>18,.2f}")
-    print(f"Ledger rows : {len(ledger):>5}   total {total(ledger):>18,.2f}")
-    print(f"Matched     : {len(matches):>5}   ({sum(1 for m in matches if m[2]):d} with date gap)")
-    print(f"Matched fee : {sum(1 for m in matches if m[4]):>5}   total fees {sum((m[4] for m in matches), Decimal(0)):>16,.2f}")
-    print(f"Bank only   : {len(ub):>5}   total {total(ub):>18,.2f}")
-    print(f"Ledger only : {len(ul):>5}   total {total(ul):>18,.2f}")
-    print(f"Difference  :          {total(bank) - total(ledger):>18,.2f}")
+    s = {k: Decimal(v) if isinstance(v, str) else v for k, v in out["summary"].items()}
+    print(f"Bank rows   : {s['bank_rows']:>5}   total {s['bank_total']:>18,.2f}")
+    print(f"Ledger rows : {s['ledger_rows']:>5}   total {s['ledger_total']:>18,.2f}")
+    print(f"Matched     : {s['matched']:>5}   ({s['matched_gap']:d} with date gap)")
+    print(f"Matched fee : {s['matched_fee']:>5}   total fees {s['fee_total']:>16,.2f}")
+    print(f"Bank only   : {s['bank_only']:>5}   total {s['bank_only_total']:>18,.2f}")
+    print(f"Ledger only : {s['ledger_only']:>5}   total {s['ledger_only_total']:>18,.2f}")
+    print(f"Difference  :          {s['difference']:>18,.2f}")
+    print(f"Rejected    : {s['rejected']:>5}   (table rejects in {a.db})")
     print(f"Report      : {a.out}")
-    sys.exit(1 if ub or ul else 0)
+    print(f"Run ID      : {out['run_id']}")
+    sys.exit(1 if s["bank_only"] or s["ledger_only"] else 0)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,53 @@
+import csv
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+import app
+
+ROOT = Path(__file__).parent
+
+def write(p, *rows):
+    p.write_text("date,amount,description\n" + "".join(r + "\n" for r in rows), encoding="utf-8")
+    return str(p)
+
+def cli(tmp_path, bank, ledger):
+    return subprocess.run([sys.executable, "recon.py", bank, ledger, "--db", ":memory:",
+                           "--out", str(tmp_path / "out.csv")], cwd=ROOT, capture_output=True, text=True)
+
+def test_cli_exit_codes(tmp_path):
+    ledger = write(tmp_path / "l.csv", "2026-11-01,15000000,Pelunasan PT Maju Jaya")
+    ok = cli(tmp_path, write(tmp_path / "b.csv", "2026-11-01,15000000,SETORAN PT MAJU JAYA"), ledger)
+    assert ok.returncode == 0, ok.stderr
+    assert "Run ID" in ok.stdout and "Rejected" in ok.stdout
+    extra = write(tmp_path / "b2.csv", "2026-11-01,15000000,SETORAN PT MAJU JAYA", "2026-11-02,-6500,BIAYA ADM")
+    assert cli(tmp_path, extra, ledger).returncode == 1
+    (tmp_path / "bad.csv").write_text("foo,bar\n1,2\n", encoding="utf-8")
+    bad = cli(tmp_path, str(tmp_path / "bad.csv"), ledger)
+    assert bad.returncode == 2 and bad.stderr.strip()
+
+def test_cli_report_injection_safe(tmp_path):
+    desc = '"=HYPERLINK(""x"")"'
+    r = cli(tmp_path, write(tmp_path / "b.csv", f"2026-11-01,100,{desc}"),
+            write(tmp_path / "l.csv", f"2026-11-01,100,{desc}"))
+    assert r.returncode == 0, r.stderr
+    header, row = list(csv.reader((tmp_path / "out.csv").read_text(encoding="utf-8").splitlines()))
+    assert header[-1] == "fee"
+    assert row[3].startswith("'=") and row[6].startswith("'=")
+
+LEDGER = "date,amount,description\n2026-11-01,15000000,Pelunasan PT Maju Jaya\n"
+
+def test_app_run_returns_rejects():
+    bank = "﻿date,amount,description\n2026-11-01,15000000,SETORAN\nnot-a-date,100,X\n"
+    out = app.run({"bank": bank, "ledger": LEDGER, "days": 3})
+    assert out["rejects"][0]["reason"] == "bad_date"
+    assert out["rejects"][0]["source_file"] == "bank upload"
+    assert "run_id" in out and out["summary"]["matched"] == 1
+
+def test_app_run_rejects_bad_days():
+    with pytest.raises(ValueError):
+        app.run({"bank": LEDGER, "ledger": LEDGER, "days": 99})
+    with pytest.raises(ValueError):
+        app.run({"bank": LEDGER, "ledger": LEDGER, "days": 3, "fee_max": "-1"})

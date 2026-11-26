@@ -1,13 +1,12 @@
 """Local web UI for recon.py. Run: python app.py  then open http://127.0.0.1:8000
 ponytail: stdlib http.server, single user, localhost only. Swap to FastAPI/Flask when multi-user or auth needed.
 """
-import io
 import json
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from recon import HEADER, load_rows, reconcile, report_rows
+import pipeline
 
 HOST, PORT = "127.0.0.1", 8000
 MAX_BODY = 20 * 1024 * 1024  # 20 MB, both CSVs combined
@@ -18,22 +17,18 @@ def run(payload):
     days = int(payload.get("days", 3))
     if not 0 <= days <= 31:
         raise ValueError("days must be 0-31")
-    bank = load_rows(io.StringIO(payload["bank"].lstrip("\ufeff")), "Bank file")
-    ledger = load_rows(io.StringIO(payload["ledger"].lstrip("\ufeff")), "Ledger file")
-    matches, ub, ul = reconcile(bank, ledger, days)
-    total = lambda rows: sum((r["amount"] for r in rows), Decimal(0))
-    return {
-        "summary": {
-            "bank_rows": len(bank), "ledger_rows": len(ledger),
-            "matched": len(matches), "matched_gap": sum(1 for m in matches if m[2]),
-            "bank_only": len(ub), "ledger_only": len(ul),
-            "bank_total": str(total(bank)), "ledger_total": str(total(ledger)),
-            "bank_only_total": str(total(ub)), "ledger_only_total": str(total(ul)),
-            "difference": str(total(bank) - total(ledger)),
-        },
-        "header": HEADER,
-        "rows": report_rows(matches, ub, ul),
-    }
+    try:
+        fee_max = Decimal(str(payload.get("fee_max") or 10000))
+    except InvalidOperation:
+        raise ValueError("fee max must be a number") from None
+    if not 0 <= fee_max <= 1000000:
+        raise ValueError("fee max must be 0-1000000")
+    con = pipeline.connect(":memory:")
+    try:
+        return pipeline.run(con, ("bank upload", payload["bank"].encode()),
+                            ("ledger upload", payload["ledger"].encode()), days=days, fee_max=fee_max)
+    finally:
+        con.close()
 
 
 class Handler(BaseHTTPRequestHandler):
