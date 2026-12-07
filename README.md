@@ -180,3 +180,7 @@ sample/          demo bank exports (generic, bca, mandiri) and a ledger
 docs/            design spec and implementation plan
 test_*.py        pytest suite
 ```
+
+## License
+
+MIT. See [LICENSE](LICENSE).
